@@ -29,50 +29,93 @@ enum ReminderNotifications {
     /// iOS 每個 App 最多保留 64 則待發通知。
     private static let limit = 64
 
-    /// 重排所有待發通知：持續重複的先排（各佔一則），其餘取最近的。
+    /// 重排所有待發通知。
     static func sync(events: [CalendarEvent], reminders: [ReminderItem], now: Date = Date()) {
-        var repeating: [UNNotificationRequest] = []
-        var single: [(date: Date, request: UNNotificationRequest)] = []
+        // 先算好再清除，縮短沒有任何待發通知的空檔。
+        let replacements = requests(events: events, reminders: reminders, now: now)
+        let center = UNUserNotificationCenter.current()
+        center.removeAllPendingNotificationRequests()
+        replacements.forEach { center.add($0) }
+    }
+
+    /// 依優先順序挑出最多 64 則：
+    /// 1. 每天、每週的持續重複通知（各佔一則）
+    /// 2. 其他持續重複通知、單次通知，以及無法持續重複的行程最近幾次，由近到遠
+    /// 3. 剩餘名額由近到遠補上這些行程更後面的次數
+    static func requests(
+        events: [CalendarEvent], reminders: [ReminderItem], now: Date
+    ) -> [UNNotificationRequest] {
+        typealias Dated = (date: Date, request: UNNotificationRequest)
+        var frequent: [UNNotificationRequest] = []
+        var upcoming: [Dated] = []
+        var later: [Dated] = []
 
         for item in reminders where !item.done {
             guard let time = item.time else { continue }
             let date = item.day.date(minutes: time)
             guard date > now else { continue }
-            single.append((date, request(
+            upcoming.append((date, request(
                 id: "reminder-\(item.id)", title: item.title, body: item.note ?? "",
                 when: components(day: item.day, minutes: time), repeats: false)))
         }
 
-        for event in events {
-            guard let first = alertMoment(of: event, on: event.day) else { continue }
+        for event in events where event.hasAlert {
             let body = alertBody(of: event)
-
-            // 每天、每週：第一次提示之前不會再遇到同一時刻時，用一則持續重複的通知。
-            let period: Int? = event.repeats == .daily ? 1 : event.repeats == .weekly ? 7 : nil
-            if let period, first.day.adding(days: -period).date(minutes: first.minutes) <= now {
-                var when = DateComponents(hour: first.minutes / 60, minute: first.minutes % 60)
-                if event.repeats == .weekly { when.weekday = first.day.weekday + 1 }
-                repeating.append(request(
-                    id: "event-\(event.id)", title: event.title, body: body, when: when, repeats: true))
+            if let when = repeatingComponents(of: event, now: now) {
+                let repeating = request(
+                    id: "event-\(event.id)", title: event.title, body: body, when: when, repeats: true)
+                if event.repeats == .daily || event.repeats == .weekly {
+                    frequent.append(repeating)
+                } else if let next = upcomingAlerts(of: event, after: now, count: 1).first {
+                    upcoming.append((next.date, repeating))
+                }
                 continue
             }
 
-            // 其餘逐次排入接下來的幾次。
-            for day in upcomingDays(of: event, from: CalendarDay(date: now)) {
-                guard let moment = alertMoment(of: event, on: day) else { continue }
-                let date = moment.day.date(minutes: moment.minutes)
-                guard date > now else { continue }
-                single.append((date, request(
-                    id: "event-\(event.id)-\(day.dayNumber)", title: event.title, body: body,
-                    when: components(day: moment.day, minutes: moment.minutes), repeats: false)))
+            // 無法持續重複的逐次排入；先保證最近幾次，其餘只用剩下的名額。
+            let guaranteed = event.repeats == .yearly ? 2 : 7
+            for (index, item) in upcomingAlerts(of: event, after: now, count: limit).enumerated() {
+                let dated = (item.date, request(
+                    id: "event-\(event.id)-\(item.day.dayNumber)", title: event.title, body: body,
+                    when: components(day: item.alertDay, minutes: item.minutes), repeats: false))
+                if index < guaranteed { upcoming.append(dated) } else { later.append(dated) }
             }
         }
 
-        let center = UNUserNotificationCenter.current()
-        center.removeAllPendingNotificationRequests()
-        let fixed = repeating.prefix(limit)
-        fixed.forEach { center.add($0) }
-        single.sorted { $0.date < $1.date }.prefix(limit - fixed.count).forEach { center.add($0.request) }
+        let ordered = frequent
+            + upcoming.sorted { $0.date < $1.date }.map(\.request)
+            + later.sorted { $0.date < $1.date }.map(\.request)
+        return Array(ordered.prefix(limit))
+    }
+
+    /// 能用一則持續重複的通知表示時的觸發條件，否則為 nil。
+    /// 重複通知無法指定開始日，所以第一次提示的前一個週期必須已經過去，才不會提早響。
+    private static func repeatingComponents(of event: CalendarEvent, now: Date) -> DateComponents? {
+        guard let first = alertMoment(of: event, on: event.day) else { return nil }
+        var when = DateComponents(hour: first.minutes / 60, minute: first.minutes % 60)
+        let previous: CalendarDay
+        switch event.repeats {
+        case .never:
+            return nil
+        case .daily:
+            previous = first.day.adding(days: -1)
+        case .weekly:
+            previous = first.day.adding(days: -7)
+            when.weekday = first.day.weekday + 1
+        case .monthly:
+            // 29–31 日不是每月都有；提示落在上個月底時，日期也不固定。
+            guard event.day.day <= 28, first.day.monthID == event.day.monthID else { return nil }
+            previous = first.day.adding(months: -1)
+            when.day = first.day.day
+        case .yearly:
+            // 2 月 29 日不是每年都有；3 月初的行程提示落在 2 月底時，日期也不固定。
+            guard !(event.day.month == 2 && event.day.day == 29),
+                  !(event.day.month == 3 && first.day.month == 2) else { return nil }
+            previous = first.day.adding(months: -12)
+            when.month = first.day.month
+            when.day = first.day.day
+        }
+        return previous.date(minutes: first.minutes) <= now ? when : nil
     }
 
     /// 某次行程的提示時刻；可能落在前一天。
@@ -91,17 +134,21 @@ enum ReminderNotifications {
         return [time, event.location].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// 從今天起接下來幾次的日期。2 月 29 日最久可能隔 8 年。
-    private static func upcomingDays(of event: CalendarEvent, from today: CalendarDay) -> [CalendarDay] {
-        if event.repeats == .never { return event.day >= today ? [event.day] : [] }
-        let count = event.repeats == .yearly ? 2 : 7
-        var days: [CalendarDay] = []
-        var day = max(event.day, today)
-        for _ in 0..<3_000 where days.count < count {
-            if event.occurs(on: day) { days.append(day) }
+    /// 接下來 count 次尚未過去的提示；day 為行程當天，alertDay 為提示當天。
+    /// 2 月 29 日最久可能隔 8 年。
+    private static func upcomingAlerts(
+        of event: CalendarEvent, after now: Date, count: Int
+    ) -> [(day: CalendarDay, alertDay: CalendarDay, minutes: Int, date: Date)] {
+        var alerts: [(day: CalendarDay, alertDay: CalendarDay, minutes: Int, date: Date)] = []
+        var day = max(event.day, CalendarDay(date: now))
+        for _ in 0..<(event.isRepeating ? 3_000 : 1) where alerts.count < count {
+            if event.occurs(on: day), let moment = alertMoment(of: event, on: day) {
+                let date = moment.day.date(minutes: moment.minutes)
+                if date > now { alerts.append((day, moment.day, moment.minutes, date)) }
+            }
             day = day.adding(days: 1)
         }
-        return days
+        return alerts
     }
 
     private static func components(day: CalendarDay, minutes: Int) -> DateComponents {

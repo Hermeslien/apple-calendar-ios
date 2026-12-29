@@ -149,10 +149,6 @@ private struct DayCell: View {
             }
         }
         .padding(.bottom, 6)
-        .overlay(alignment: .bottom) {
-            // 有行程、待辦、倒數或提醒的日期
-            if hasItems { Circle().fill(Theme.faint).frame(width: 5, height: 5) }
-        }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)

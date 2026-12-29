@@ -19,7 +19,8 @@ struct EventRow: View {
             leading: event.time.map(ClockTime.text) ?? "全天",
             leadingDetail: leadingDetail,
             title: event.title, detail: event.location, color: Theme.todayRed,
-            repeatText: event.isRepeating ? event.repeats.title + "重複" : nil, action: onOpen
+            repeatText: event.isRepeating ? event.repeats.title + "重複" : nil,
+            hasAlert: event.hasAlert, action: onOpen
         )
     }
 }
@@ -31,6 +32,7 @@ private struct AgendaRow: View {
     let detail: String?
     let color: Color
     var repeatText: String?
+    var hasAlert = false
     let action: () -> Void
 
     var body: some View {
@@ -53,6 +55,11 @@ private struct AgendaRow: View {
                             Image(systemName: "repeat").font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(Theme.dim)
                                 .accessibilityLabel(repeatText)
+                        }
+                        if hasAlert {
+                            Image(systemName: "bell.fill").font(.system(size: 11))
+                                .foregroundStyle(Theme.dim)
+                                .accessibilityLabel("有提示")
                         }
                     }
                     if let detail {

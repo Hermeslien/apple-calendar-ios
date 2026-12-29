@@ -116,7 +116,12 @@ struct EventForm: View {
     @State private var minutes: Int
     @State private var endMinutes: Int
     @State private var location: String
+    @State private var notificationsDenied = false
     private static let lastMinute = 24 * 60 - 1
+    private static let alertOptions: [(minutes: Int, title: String)] = [
+        (0, "開始時"), (5, "5 分鐘前"), (10, "10 分鐘前"), (15, "15 分鐘前"),
+        (30, "30 分鐘前"), (60, "1 小時前"), (1_440, "1 天前"),
+    ]
     private let original: CalendarEvent
     private let onSaved: (CalendarEvent) -> Void
     @Environment(CalendarStore.self) private var store
@@ -158,8 +163,16 @@ struct EventForm: View {
                 saved.title = event.title.cleaned ?? ""
                 saved.time = isAllDay ? nil : minutes
                 saved.endTime = isAllDay ? nil : max(minutes, endMinutes)
+                saved.alert = isAllDay ? nil : event.alert
                 saved.location = location.cleaned
                 try store.save(saved)
+                if saved.alert != nil {
+                    // 第一次會詢問通知權限；取得後重排，確保這則提示已排入。
+                    Task {
+                        await ReminderNotifications.requestPermission()
+                        store.syncNotifications()
+                    }
+                }
                 onSaved(saved)
             },
             onDelete: { try store.delete(original) }
@@ -181,7 +194,20 @@ struct EventForm: View {
             } footer: {
                 if skipsSomeDates { Text("沒有 \(event.day.day) 日的月份會略過。") }
             }
+            if !isAllDay {
+                Section {
+                    Picker("提示", selection: $event.alert) {
+                        Text("無").tag(Int?.none)
+                        ForEach(Self.alertOptions, id: \.minutes) { Text($0.title).tag(Int?.some($0.minutes)) }
+                    }
+                } footer: {
+                    if notificationsDenied {
+                        Text("通知已關閉，請到「設定」允許「農曆行事曆」傳送通知。")
+                    }
+                }
+            }
         }
+        .task { notificationsDenied = await ReminderNotifications.isDenied() }
     }
 }
 
@@ -275,7 +301,7 @@ struct ReminderForm: View {
                     // 第一次會詢問通知權限；取得後重排，確保這則提醒已排入。
                     Task {
                         await ReminderNotifications.requestPermission()
-                        ReminderNotifications.sync(store.reminders)
+                        store.syncNotifications()
                     }
                 }
             },

@@ -74,7 +74,10 @@ struct RootView: View {
             Text(store.problem ?? "")
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { refreshToday() }
+            if phase == .active {
+                refreshToday()
+                store.syncNotifications()
+            }
         }
         .onReceive(
             NotificationCenter.default.publisher(for: .NSCalendarDayChanged)

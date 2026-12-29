@@ -225,6 +225,11 @@ private struct EventBlock: View {
                         .foregroundStyle(Theme.dim)
                         .accessibilityLabel(event.repeats.title + "重複")
                 }
+                if event.hasAlert {
+                    Image(systemName: "bell.fill").font(.system(size: 10))
+                        .foregroundStyle(Theme.dim)
+                        .accessibilityLabel("有提示")
+                }
             }
             if let timeText = event.timeText {
                 Text(verbatim: ([timeText] + [event.location].compactMap { $0 }).joined(separator: " · "))

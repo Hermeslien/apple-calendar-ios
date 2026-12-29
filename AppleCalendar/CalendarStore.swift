@@ -27,8 +27,11 @@ struct CalendarEvent: Codable, Identifiable, Hashable {
     var endTime: Int?
     var location: String?
     var repeats = RepeatRule.never
+    /// 開始前幾分鐘發出通知；nil 為不通知。全天行程不通知。
+    var alert: Int?
 
     var isRepeating: Bool { repeats != .never }
+    var hasAlert: Bool { time != nil && alert != nil }
 
     /// 例：09:00–10:00；全天為 nil。
     var timeText: String? {
@@ -62,6 +65,7 @@ extension CalendarEvent {
         time = try c.decodeIfPresent(Int.self, forKey: .time)
         endTime = try c.decodeIfPresent(Int.self, forKey: .endTime)
         location = try c.decodeIfPresent(String.self, forKey: .location)
+        alert = try c.decodeIfPresent(Int.self, forKey: .alert)
         if let rule = try c.decodeIfPresent(RepeatRule.self, forKey: .repeats) {
             repeats = rule
         } else {
@@ -130,9 +134,14 @@ final class CalendarStore {
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(next).write(to: fileURL, options: .atomic)
-        let remindersChanged = next.reminders != db.reminders
+        let needsSync = next.reminders != db.reminders || next.events != db.events
         db = next
-        if remindersChanged { ReminderNotifications.sync(reminders) }
+        if needsSync { syncNotifications() }
+    }
+
+    /// 依目前資料重排通知；App 回到前景時也會呼叫，讓重複行程的通知持續往後排。
+    func syncNotifications() {
+        ReminderNotifications.sync(events: db.events, reminders: db.reminders)
     }
 
     /// 列表上的直接操作（勾選、滑動刪除）沒有表單可顯示錯誤，改用全域提示。

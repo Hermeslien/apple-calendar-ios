@@ -1,0 +1,6 @@
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+claude-build.log
+BUILD-RESULT.txt

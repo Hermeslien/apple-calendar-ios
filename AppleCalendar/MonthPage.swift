@@ -91,7 +91,7 @@ private struct WeekRow: View {
                         DayCell(
                             day: day, inMonth: day.monthID == monthID,
                             isToday: day == today, isSelected: day == selected,
-                            hasItems: store.hasItems(on: day)
+                            hasItems: store.hasItems(on: day), todoCount: store.openTodoCount(on: day)
                         )
                     }
                     .buttonStyle(.plain)
@@ -120,6 +120,7 @@ private struct DayCell: View {
     let isToday: Bool
     let isSelected: Bool
     let hasItems: Bool
+    let todoCount: Int
 
     var body: some View {
         let info = Lunar.info(for: day)
@@ -148,12 +149,15 @@ private struct DayCell: View {
                 Circle().fill(Theme.selectedDay)
             }
         }
+        .overlay(alignment: .topTrailing) {
+            if todoCount > 0 { TodoBadge(count: todoCount).offset(x: 2, y: -1) }
+        }
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(day.year)年\(day.month)月\(day.day)日 星期\(day.weekdayName)，\(info?.line ?? "")\(isToday ? "，今天" : "")\(hasItems ? "，有安排" : "")"
+            "\(day.year)年\(day.month)月\(day.day)日 星期\(day.weekdayName)，\(info?.line ?? "")\(isToday ? "，今天" : "")\(hasItems ? "，有安排" : "")\(todoCount > 0 ? "，\(todoCount) 件待辦" : "")"
         )
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
@@ -222,5 +226,22 @@ private struct ChipLayout: Layout {
         for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
             view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: .unspecified)
         }
+    }
+}
+
+/// 日期右上角的橘色待辦數量。
+struct TodoBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(verbatim: "\(min(count, 99))")
+            .font(.system(size: 11, weight: .bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 17, minHeight: 17)
+            .background(Capsule().fill(Theme.todo))
+            .overlay(Capsule().strokeBorder(.white, lineWidth: 1))
+            .fixedSize()
+            .accessibilityHidden(true)
     }
 }

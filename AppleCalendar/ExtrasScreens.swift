@@ -102,7 +102,12 @@ private struct CheckRow: View {
                             .font(.system(size: 17))
                             .foregroundStyle(done ? Theme.dim : Theme.text)
                         if let dateText {
-                            Text(verbatim: dateText).font(.system(size: 13).monospacedDigit()).foregroundStyle(dateColor)
+                            HStack(spacing: 4) {
+                                Image(systemName: "calendar").font(.system(size: 13, weight: .semibold))
+                                    .accessibilityHidden(true)
+                                Text(verbatim: dateText).font(.system(size: 15, weight: .semibold).monospacedDigit())
+                            }
+                            .foregroundStyle(dateColor)
                         }
                         if let note {
                             Text(verbatim: note).font(.system(size: 13)).foregroundStyle(Theme.dim).lineLimit(1)
@@ -141,7 +146,7 @@ struct TodoScreen: View {
                     title: todo.title, done: todo.done,
                     dateText: todo.dueDay.map {
                         "\($0.shortText) · \($0.relativeText(to: today))\(overdue ? "，已逾期" : "")"
-                    },
+                    } ?? "未設定日期",
                     dateColor: overdue ? Theme.accent : !todo.done && todo.dueDay == today ? Theme.todo : Theme.dim,
                     color: Theme.todoBright,
                     onToggle: { withAnimation { store.toggle(todo) } }, onOpen: { editing = todo }
